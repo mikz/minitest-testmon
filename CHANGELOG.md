@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Recover a cache lease left by a run on another host, even when a process
+  with the same PID is alive here. A cache saved from a cancelled CI container
+  no longer fails the next container with `cache_lease_unavailable`. The
+  lease records its owner's host name (cache schema 10, migrated in place).
+
 - Filter native and repeated Ruby trace events before entering Ruby callbacks,
   and reuse source locations, inventory work, and dependency lookup indexes.
   Installing the gem now builds a small MRI C extension.

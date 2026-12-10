@@ -343,7 +343,7 @@ class StoreTest < TestmonTestCase
   end
 
   def test_supported_schema_migrations_preserve_snapshots_and_retry_state
-    %w[6 7 8].each do |version|
+    %w[6 7 8 9].each do |version|
       with_project do |project|
         path = File.join(project, "state.sqlite3")
         id = "OneTest#test_one"
@@ -353,12 +353,15 @@ class StoreTest < TestmonTestCase
         store.start_execution(run_id: "unfinished", selection: selection_for([id], [id], store.revision))
         store.close
         database = SQLite3::Database.new(path)
-        database.execute("DROP VIEW expanded_test_inputs")
-        database.execute("DROP INDEX test_snapshots_suite_set")
-        database.execute("ALTER TABLE test_snapshots DROP COLUMN suite_input_set_id")
-        database.execute("DROP TABLE suite_input_set_members")
-        database.execute("DROP TABLE suite_input_sets")
-        database.execute("ALTER TABLE run_receipts DROP COLUMN checkpoint_json") unless version == "8"
+        database.execute("ALTER TABLE leases DROP COLUMN owner_host")
+        unless version == "9"
+          database.execute("DROP VIEW expanded_test_inputs")
+          database.execute("DROP INDEX test_snapshots_suite_set")
+          database.execute("ALTER TABLE test_snapshots DROP COLUMN suite_input_set_id")
+          database.execute("DROP TABLE suite_input_set_members")
+          database.execute("DROP TABLE suite_input_sets")
+        end
+        database.execute("ALTER TABLE run_receipts DROP COLUMN checkpoint_json") unless %w[8 9].include?(version)
         database.execute("ALTER TABLE test_inputs DROP COLUMN scope") if version == "6"
         database.execute("UPDATE metadata SET value=? WHERE key='schema_version'", [version])
         database.close
@@ -438,6 +441,7 @@ class StoreTest < TestmonTestCase
       store.close
       database = SQLite3::Database.new(path)
       database.execute("INSERT INTO test_inputs SELECT * FROM expanded_test_inputs")
+      database.execute("ALTER TABLE leases DROP COLUMN owner_host")
       database.execute("DROP VIEW expanded_test_inputs")
       database.execute("DROP INDEX test_snapshots_suite_set")
       database.execute("ALTER TABLE test_snapshots DROP COLUMN suite_input_set_id")
@@ -491,19 +495,22 @@ class StoreTest < TestmonTestCase
   end
 
   def test_active_legacy_lease_prevents_every_migration_step_without_quarantine
-    %w[6 7 8].each do |version|
+    %w[6 7 8 9].each do |version|
       with_project do |project|
         path = File.join(project, "state.sqlite3")
         store = Minitest::Testmon::Store.new(path)
         seed(store, {"One#test" => input("one", "v1")})
         store.close
         database = SQLite3::Database.new(path)
-        database.execute("DROP VIEW expanded_test_inputs")
-        database.execute("DROP INDEX test_snapshots_suite_set")
-        database.execute("ALTER TABLE test_snapshots DROP COLUMN suite_input_set_id")
-        database.execute("DROP TABLE suite_input_set_members")
-        database.execute("DROP TABLE suite_input_sets")
-        database.execute("ALTER TABLE run_receipts DROP COLUMN checkpoint_json") unless version == "8"
+        database.execute("ALTER TABLE leases DROP COLUMN owner_host")
+        unless version == "9"
+          database.execute("DROP VIEW expanded_test_inputs")
+          database.execute("DROP INDEX test_snapshots_suite_set")
+          database.execute("ALTER TABLE test_snapshots DROP COLUMN suite_input_set_id")
+          database.execute("DROP TABLE suite_input_set_members")
+          database.execute("DROP TABLE suite_input_sets")
+        end
+        database.execute("ALTER TABLE run_receipts DROP COLUMN checkpoint_json") unless %w[8 9].include?(version)
         database.execute("ALTER TABLE test_inputs DROP COLUMN scope") if version == "6"
         database.execute("UPDATE metadata SET value=? WHERE key='schema_version'", [version])
         database.execute("INSERT INTO leases(name, token, owner_pid, run_id, created_at) VALUES ('cache', 'live', ?, 'owner', 'now')", [Process.pid])
@@ -538,6 +545,38 @@ class StoreTest < TestmonTestCase
     ensure
       reopened&.close
       store&.close
+    end
+  end
+
+  def test_lease_copied_from_another_host_is_recovered_even_when_its_pid_is_live
+    with_project do |project|
+      path = File.join(project, "state.sqlite3")
+      id = "OneTest#test_one"
+      store = Minitest::Testmon::Store.new(path)
+      seed(store, {id => input("one", "v1")})
+      store.acquire_lease!(run_id: "cancelled")
+      store.start_execution(run_id: "cancelled", selection: selection_for([id], [id], store.revision))
+      database = store.instance_variable_get(:@database)
+      # A CI cache saved from a cancelled container: the next container reuses
+      # the same PID, here this process's own.
+      database.execute("UPDATE leases SET owner_pid = ?, owner_host = 'cancelled-container'", [Process.pid])
+      database.close
+      successor = Minitest::Testmon::Store.new(path)
+      assert successor.acquire_lease!(run_id: "successor")
+      assert_equal "cancelled", successor.recovered_run_id
+      assert_equal :running, successor.retries_for([id]).fetch(id).outcome
+    ensure
+      successor&.close
+    end
+  end
+
+  def test_lease_from_a_live_process_on_this_host_is_kept
+    with_store do |store|
+      database = store.instance_variable_get(:@database)
+      database.execute("INSERT INTO leases(name, token, owner_pid, owner_host, run_id, created_at) VALUES ('cache', 'live', ?, ?, 'owner', 'now')",
+        [Process.pid, Socket.gethostname])
+      assert_raises(Minitest::Testmon::LeaseUnavailable) { store.acquire_lease!(run_id: "contender") }
+      assert_equal "live", database.get_first_value("SELECT token FROM leases")
     end
   end
 

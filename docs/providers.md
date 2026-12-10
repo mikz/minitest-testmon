@@ -436,8 +436,9 @@ the inventory, from the inventory's base down. Its members are the
 directory's own files and the subdirectories that hold inventory files. A test
 depends on a directory's membership when it:
 
-- uses a file in that directory through any claim of the inventory, or
-- lists the directory with `Dir.glob`, `Dir[]`, `Dir.children`,
+- uses a file in that directory through any claim of the inventory, other
+  than loading it, unless the file is already suite-scoped, or
+- lists the directory from project code with `Dir.glob`, `Dir[]`, `Dir.children`,
   `Dir.each_child`, `Dir.entries`, `Dir.foreach`, or `Dir.empty?`. A
   wildcard that spans a separator, such as `**`, also lists every directory
   below the pattern's literal prefix. A directory that holds no inventory

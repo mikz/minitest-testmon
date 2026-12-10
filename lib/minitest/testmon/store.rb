@@ -3,6 +3,7 @@
 require "fileutils"
 require "json"
 require "securerandom"
+require "socket"
 require "sqlite3"
 require "time"
 require_relative "persisted_input_set"
@@ -15,7 +16,7 @@ module Minitest
     # read-side decision; this class atomically validates and publishes run
     # evidence while owning durable state, leases, and receipts.
     class Store
-      SCHEMA_VERSION = 9
+      SCHEMA_VERSION = 10
       DEFAULT_RETAINED_REPORTS = 10
       INPUT_COLUMNS = %w[provider input_key facet root relative_path digest scope state].freeze
       SchemaIncompatible = Class.new(StandardError)
@@ -116,8 +117,8 @@ module Minitest
       def acquire_lease!(run_id: nil)
         raise PhaseError, "cache lease is already held" if @leased
         transaction do
-          existing = @database.get_first_row("SELECT token, owner_pid, run_id FROM leases WHERE name = 'cache'")
-          if existing && process_alive?(Integer(existing.fetch("owner_pid")))
+          existing = @database.get_first_row("SELECT token, owner_pid, owner_host, run_id FROM leases WHERE name = 'cache'")
+          if existing && lease_owner_alive?(existing)
             raise LeaseUnavailable, "cache_lease_unavailable"
           end
           if existing
@@ -130,8 +131,8 @@ module Minitest
           @lease_owner_pid = Process.pid
           @lease_run_id = run_id&.to_s
           @database.execute(
-            "INSERT INTO leases(name, token, owner_pid, run_id, created_at) VALUES ('cache', ?, ?, ?, ?)",
-            [@lease_token, @lease_owner_pid, @lease_run_id, timestamp]
+            "INSERT INTO leases(name, token, owner_pid, owner_host, run_id, created_at) VALUES ('cache', ?, ?, ?, ?, ?)",
+            [@lease_token, @lease_owner_pid, Socket.gethostname, @lease_run_id, timestamp]
           )
         end
         @leased = true
@@ -382,6 +383,7 @@ module Minitest
           raise SQLite3::CorruptException, integrity unless integrity == "ok"
           migrate_checkpoint_schema! if %w[6 7].include?(metadata("schema_version"))
           migrate_suite_input_schema! if metadata("schema_version") == "8"
+          migrate_lease_host_schema! if metadata("schema_version") == "9"
           raise SchemaIncompatible, "schema mismatch" unless metadata("schema_version") == SCHEMA_VERSION.to_s
         else
           # Another opener may finish initialization before this one gets the
@@ -423,6 +425,7 @@ module Minitest
             name TEXT PRIMARY KEY CHECK (name = 'cache'),
             token TEXT NOT NULL UNIQUE,
             owner_pid INTEGER NOT NULL,
+            owner_host TEXT,
             run_id TEXT,
             created_at TEXT NOT NULL
           );
@@ -516,6 +519,16 @@ module Minitest
           owner = @database.get_first_value("SELECT owner_pid FROM leases WHERE name = 'cache'")
           raise LeaseUnavailable, "cache_lease_unavailable" if owner && process_alive?(Integer(owner))
           create_suite_input_schema!
+          set_metadata("schema_version", "9")
+        end
+      end
+
+      def migrate_lease_host_schema!
+        transaction do
+          next unless metadata("schema_version") == "9"
+          owner = @database.get_first_value("SELECT owner_pid FROM leases WHERE name = 'cache'")
+          raise LeaseUnavailable, "cache_lease_unavailable" if owner && process_alive?(Integer(owner))
+          @database.execute("ALTER TABLE leases ADD COLUMN owner_host TEXT")
           set_metadata("schema_version", SCHEMA_VERSION.to_s)
         end
       end
@@ -813,6 +826,16 @@ module Minitest
       def require_owned_lease!
         raise PhaseError, "exclusive cache lease is required" unless @leased && @lease_owner_pid == Process.pid
         raise PhaseError, "cache store is disconnected" unless connected?
+      end
+
+      # A cache copied out of a killed run (a CI cache saved after a
+      # cancelled job) keeps that run's lease. A fresh container reuses the
+      # same low PIDs, so a lease from another host is never live here.
+      def lease_owner_alive?(lease)
+        host = lease["owner_host"]
+        return false if host && host != Socket.gethostname
+
+        process_alive?(Integer(lease.fetch("owner_pid")))
       end
 
       def process_alive?(pid)

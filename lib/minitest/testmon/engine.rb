@@ -9,8 +9,8 @@ module Minitest
         RUBY_ENGINE == "ruby" && defined?(RubyVM::InstructionSequence)
       end
 
-      def signature
-        {
+      def signature(portable: false)
+        value = {
           testmon_version: VERSION,
           fingerprint_algorithm: FINGERPRINT_ALGORITHM_VERSION,
           selection_algorithm: SELECTION_ALGORITHM_VERSION,
@@ -23,6 +23,9 @@ module Minitest
           iseq: supported? ? RubyVM::InstructionSequence.compile("nil").to_a.values_at(0, 1, 2, 3) : nil,
           compile_options: supported? ? RubyVM::InstructionSequence.compile_option : nil
         }
+        return value unless portable
+
+        value.except(:platform).merge(description: RUBY_DESCRIPTION.sub(/ \[[^\]]*\]\z/, ""))
       end
     end
   end

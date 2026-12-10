@@ -32,6 +32,7 @@ module Minitest
         @database_path = File.join(cwd, DEFAULT_DATABASE)
         @retained_reports = DEFAULT_RETAINED_REPORTS
         @require_complete_cache = false
+        @portable_cache = false
         @roots = {}
         @complete_suite_globs = DEFAULT_COMPLETE_SUITE_GLOBS
         @complete_suite_globs_customized = false
@@ -89,6 +90,17 @@ module Minitest
         @complete_suite_globs = values.freeze
       rescue TypeError
         raise ConfigurationError, "complete suite globs must contain strings"
+      end
+
+      # Lets machines of different CPU architectures share one cache. The
+      # Ruby version, revision, and compile options still enter the signature.
+      def portable_cache(value = NOT_PROVIDED)
+        return @portable_cache if value.equal?(NOT_PROVIDED)
+        mutable!
+        unless value == true || value == false
+          raise ConfigurationError, "portable_cache must be true or false"
+        end
+        @portable_cache = value
       end
 
       def require_complete_cache(value = NOT_PROVIDED)
@@ -245,7 +257,7 @@ module Minitest
           providers: @providers.map(&:signature),
           config_sources: @config_source_digests,
           disabled_bundles: @disabled_bundles.map(&:to_s),
-          engine: Engine.signature
+          engine: Engine.signature(portable: @portable_cache)
         }
         Digest::SHA256.hexdigest(CanonicalJSON.generate(payload))
       end

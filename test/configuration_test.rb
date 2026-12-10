@@ -254,6 +254,23 @@ class ConfigurationTest < TestmonTestCase
     end
   end
 
+  def test_portable_cache_drops_only_the_platform_from_the_signature
+    with_project do |project|
+      local = Minitest::Testmon::Engine.signature
+      portable = Minitest::Testmon::Engine.signature(portable: true)
+
+      refute portable.key?(:platform)
+      refute_includes portable.fetch(:description), RUBY_PLATFORM
+      assert_equal local.except(:platform, :description), portable.except(:description)
+
+      configuration = Minitest::Testmon::Configuration.new(cwd: project)
+      baseline = configuration.signature
+      configuration.portable_cache true
+      refute_equal baseline, configuration.signature
+      assert_raises(Minitest::Testmon::ConfigurationError) { configuration.portable_cache "yes" }
+    end
+  end
+
   private
 
   def with_testmon_constant(name, value)

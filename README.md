@@ -114,6 +114,11 @@ command exits 4, and accepted checkpoints remain available. This also rejects
 source drift and missing wrapper receipts. A complete warm-cache run that
 selects zero tests still succeeds. The default is warning-only.
 
+Set `config.portable_cache true` to share one cache between machines with
+different CPU architectures, such as ARM and x86 CI runners. The cache then
+ignores only the platform; the Ruby version, revision, and compile options
+still invalidate it. The default keeps caches per platform.
+
 To inspect why a path selects tests:
 
 ```sh

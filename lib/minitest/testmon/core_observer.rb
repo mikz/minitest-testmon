@@ -60,6 +60,7 @@ module Minitest
         @trace = TracePointFactory.build(events, c_call: FILE_CALLS, c_return: {load: true, initialize: File}) { |event| observe(event) }
         @trace.enable
         DirectFileReads.subscribe(self)
+        DirectoryListings.subscribe(self)
         install_existing_project_targets
         # This is the same startup-only inventory as the native method index it
         # replaces. Script compilation continues to install Ruby targets below.
@@ -74,6 +75,7 @@ module Minitest
         return if @closed
         @closed = true
         DirectFileReads.unsubscribe(self)
+        DirectoryListings.unsubscribe(self)
         @trace&.disable
         @target_traces&.each_value(&:disable)
       end
@@ -87,6 +89,29 @@ module Minitest
         locator.root == :project && !nested_testmon_path?(locator.absolute_path)
       rescue PathError
         false
+      end
+
+      # Listings outside a test, outside the project's roots, or in shared
+      # evidence carry no per-test dependency, so they are not recorded.
+      def record_directory_listing(directory, recursive)
+        return if @closed
+        test_id = ExecutionContext.current_test
+        return unless test_id
+        return if ExecutionContext.evidence_scope == :suite
+
+        locator = @resolver.resolve(directory)
+        return unless @allowed_roots.include?(locator.root)
+        return if nested_testmon_path?(locator.absolute_path)
+
+        safe_record(Observation.build(
+          kind: :directory_list,
+          path: locator.absolute_path,
+          operation: recursive ? :recursive : :children,
+          test_id: test_id,
+          details: {"directory" => locator.key, "recursive" => recursive}
+        ))
+      rescue PathError
+        nil
       end
 
       def record_direct_read(path, operation, location, receiver)

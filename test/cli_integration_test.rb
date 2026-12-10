@@ -51,8 +51,52 @@ class CLIIntegrationTest < TestmonTestCase
       _out, err, status = invoke(directory, marker, "run", environment)
       assert status.success?, err
       report = read_report(directory)
-      assert_equal 3, report.dig("tests", "selected").size
+      # A new file in lib/ selects the tests that used lib/, not the test
+      # that touched nothing there.
+      assert_equal ["RawSourceTest#test_unloaded_source_bytes", "ValueTest#test_plugin_is_registered_once"],
+        report.dig("tests", "selected")
       assert_equal true, report.dig("publication", "published")
+    end
+  end
+
+  def test_new_ruby_file_selects_tests_that_used_or_listed_its_directory
+    with_cli_project do |directory, marker|
+      test_path = File.join(directory, "test/value_test.rb")
+      write_file(test_path, File.read(test_path) + <<~RUBY)
+        class ListingTest < Minitest::Test
+          def test_counts_plugins
+            plugins = Dir.children(File.expand_path("../plugins", __dir__))
+            assert_equal Integer(ENV.fetch("EXPECTED_PLUGINS", "1")), plugins.size
+          end
+        end
+      RUBY
+      write_file(File.join(directory, "plugins/one.rb"), "# one\n")
+      write_file(File.join(directory, "lib/nested/deep.rb"), "# deep\n")
+
+      _out, err, status = invoke(directory, marker, "run")
+      assert status.success?, err
+      _out, err, status = invoke(directory, marker, "run")
+      assert status.success?, err
+      assert_empty read_report(directory).dig("tests", "selected")
+
+      # Only the test that listed plugins/ saw the directory.
+      write_file(File.join(directory, "plugins/two.rb"), "# two\n")
+      _out, err, status = invoke(directory, marker, "run", {"EXPECTED_PLUGINS" => "2"})
+      assert status.success?, err
+      assert_equal ["ListingTest#test_counts_plugins"], read_report(directory).dig("tests", "selected")
+
+      # A file in a directory nobody used or listed selects nothing.
+      write_file(File.join(directory, "lib/nested/other.rb"), "# other\n")
+      _out, err, status = invoke(directory, marker, "run", {"EXPECTED_PLUGINS" => "2"})
+      assert status.success?, err
+      assert_empty read_report(directory).dig("tests", "selected")
+
+      # A new subdirectory of lib/ changes lib/'s own membership.
+      write_file(File.join(directory, "lib/fresh/new.rb"), "# new\n")
+      _out, err, status = invoke(directory, marker, "run", {"EXPECTED_PLUGINS" => "2"})
+      assert status.success?, err
+      assert_equal ["ValueTest#test_plugin_is_registered_once"], read_report(directory).dig("tests", "selected")
+      assert_equal true, read_report(directory).dig("publication", "published")
     end
   end
 

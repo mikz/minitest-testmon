@@ -78,7 +78,8 @@ The KISS boundary is therefore:
 - Coverage and targeted TracePoint identify executed Ruby files;
 - exact-byte SHA-256 detects Ruby source changes;
 - framework notifications and provider observers identify non-Ruby inputs;
-- every inventory contributes a conservative suite-scoped membership checksum;
+- every inventory contributes a membership checksum: suite-scoped by default,
+  per directory for Ruby sources and test files;
 - incomplete attribution rejects publication.
 
 Parsers and static indexes may improve diagnostics later, but they are not

@@ -199,6 +199,9 @@ belong in providers. A provider declares the files that can matter, observes a
 public runtime signal, and claims matching content for the current test. Every
 declared inventory also has one automatic suite-scoped membership checksum, so
 additions, deletions, and renames conservatively select all discovered tests.
+Ruby sources and test files instead keep a membership checksum per directory:
+a new Ruby file selects the tests that used a file in its directory or listed
+it (see [directory membership](docs/providers.md#directory-membership)).
 
 ```ruby
 Minitest::Testmon.configure do |config|

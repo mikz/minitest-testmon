@@ -659,7 +659,7 @@ module Minitest
       end
 
       def discovery_observation?(observation)
-        observation.provider == :core && %i[file_open file_read path_set].include?(observation.kind)
+        observation.provider == :core && %i[file_open file_read path_set directory_list].include?(observation.kind)
       end
 
       def deduplicate_artifacts(artifacts)

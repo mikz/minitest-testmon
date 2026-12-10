@@ -162,7 +162,7 @@ facet name,
   inventory: inventory_name,
   digest: :content | :existence | :paths | :contents,
   granularity: :file | :set,
-  scope: :test | :suite
+  scope: :test | :suite | :directory  # :directory only for paths/set
 ```
 
 Use `content/file` for ordinary custom files. `existence/file` tracks whether a
@@ -176,6 +176,7 @@ that Testmon adds or normalizes for each inventory. The internal
 | Existing-file edit | `:content` | `:file` | one artifact per file |
 | Existence change | `:existence` | `:file` | one artifact per declared path |
 | Add/delete/rename | `:paths` | `:set` | one suite-scoped membership input |
+| Add/delete/rename near used files | `:paths` | `:set`, `scope: :directory` | one membership input per directory |
 | Coarse set content | `:contents` | `:set` | one suite-scoped set input |
 
 `:test` scope requires a claim from a test observation. `:suite` copies the input
@@ -422,3 +423,30 @@ inputs, definition input, and suite inputs.
 Providers with a `finalize` hook use end-of-run publication. Testmon reports this
 limitation instead of accepting evidence whose completeness depends on shutdown.
 Provider errors pause learning; they do not change Minitest's test result.
+
+## Directory membership
+
+A suite-scoped membership input selects every test when any file in the
+inventory is added, deleted, or renamed. Nearly every change adds a file, so
+for Ruby sources that meant nearly every run was a full run.
+
+Declare the membership facet with `scope: :directory` to scope it by
+directory instead. Testmon then keeps one membership input per directory in
+the inventory, from the inventory's base down. Its members are the
+directory's own files and the subdirectories that hold inventory files. A test
+depends on a directory's membership when it:
+
+- uses a file in that directory through any claim of the inventory, or
+- lists the directory with `Dir.glob`, `Dir[]`, `Dir.children`,
+  `Dir.each_child`, `Dir.entries`, `Dir.foreach`, or `Dir.empty?`. A
+  wildcard that spans a separator, such as `**`, also lists every directory
+  below the pattern's literal prefix. A directory that holds no inventory
+  files yet is covered by its nearest ancestor that does.
+
+A new file therefore selects the tests that used a sibling or listed its
+directory, and a new subdirectory also changes its parent's membership. The
+trade-off: a lookup that never touched the directory, such as a constant
+resolved from a file in another directory, does not see a file that would now
+shadow it. Testmon's Ruby provider uses directory membership for Ruby sources
+and test files; other inventories stay suite-scoped unless they opt in.
+

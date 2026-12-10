@@ -40,11 +40,13 @@ module Minitest
             digest: :ruby_source,
             granularity: :file,
             scope: :test
+          # A new Ruby file can change only code that loads, lists, or shares
+          # a directory with it; see "Directory membership" in docs/providers.md.
           builder.facet paths_name,
             inventory: inventory_name,
             digest: :paths,
             granularity: :set,
-            scope: :suite
+            scope: :directory
           facets << [inventory_name, source_name]
         end
 
@@ -58,6 +60,11 @@ module Minitest
             digest: :content,
             granularity: :file,
             scope: :test
+          builder.facet :test_definitions_membership,
+            inventory: :test_definitions,
+            digest: :paths,
+            granularity: :set,
+            scope: :directory
           builder.__send__(
             :__observe_builtin_test_start,
             :test_definition,

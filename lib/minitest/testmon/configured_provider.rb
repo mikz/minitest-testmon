@@ -130,6 +130,7 @@ module Minitest
         matched = @claims_by_event.fetch(observation.kind, [])
         claimed = false
         matched.each { |claim| claimed = apply_claim(claim, observation, claims) || claimed }
+        claimed = claim_directory_listing(observation, claims) || claimed if observation.kind == :directory_list
         claimed
       end
 
@@ -304,7 +305,12 @@ module Minitest
             artifact(facet, locator, existence_fingerprint(locator.absolute_path), identity: :existence)
           end
         when %i[paths set]
-          [set_artifact(facet, locators, paths_fingerprint(locators), members: locators.map(&:key))]
+          if facet.scope == :directory
+            [set_artifact(facet, locators, paths_fingerprint(locators), members: locators.map(&:key), scope: :test),
+              *directory_artifacts(facet, locators)]
+          else
+            [set_artifact(facet, locators, paths_fingerprint(locators), members: locators.map(&:key))]
+          end
         when %i[contents set]
           fingerprint, reason = contents_fingerprint(locators)
           [set_artifact(facet, locators, fingerprint, members: locators.map(&:key), reason: reason)]
@@ -360,11 +366,111 @@ module Minitest
         )
       end
 
-      def set_artifact(facet, locators, fingerprint, members:, reason: nil)
+      def set_artifact(facet, locators, fingerprint, members:, reason: nil, scope: facet.scope)
         inventory = definition.inventories.find { |item| item.name == facet.inventory }
         root_path = @resolver.root(inventory.root)
         locator = @resolver.resolve(File.expand_path(inventory.base, root_path))
-        artifact(facet, locator, fingerprint, identity: :set, members: members, reason: reason)
+        artifact(facet, locator, fingerprint, identity: :set, members: members, reason: reason, scope: scope)
+      end
+
+      # One membership input per directory, from the inventory's base down.
+      # Its members are the directory's own files and the subdirectories that
+      # hold inventory files, so a new subdirectory changes its parent too.
+      def directory_artifacts(facet, locators)
+        inventory = @inventories_by_name.fetch(facet.inventory)
+        root_path = @resolver.root(inventory.root)
+        base = @resolver.resolve(File.expand_path(inventory.base, root_path)).relative_path
+        children = Hash.new { |hash, key| hash[key] = {} }
+        children[base]
+        locators.each do |locator|
+          child = File.basename(locator.relative_path)
+          directory = File.dirname(locator.relative_path)
+          loop do
+            children[directory][child] = true
+            break if directory == base || directory == "."
+
+            child = File.basename(directory)
+            directory = File.dirname(directory)
+          end
+        end
+        children.sort.map do |directory, names|
+          members = names.keys.sort.freeze
+          artifact(
+            facet,
+            Locator.new(root: inventory.root, relative_path: directory, absolute_path: File.expand_path(directory, root_path)),
+            Fingerprint.known(Digest::SHA256.hexdigest(CanonicalJSON.generate(members))),
+            identity: :directory,
+            members: members,
+            scope: :test
+          )
+        end
+      end
+
+      def directory_membership_facet(inventory_name)
+        @directory_membership_facets ||= definition.facets
+          .select { |facet| facet.scope == :directory }
+          .to_h { |facet| [facet.inventory, facet] }
+          .freeze
+        @directory_membership_facets[inventory_name]
+      end
+
+      def directory_artifact(facet, root, relative_directory)
+        @artifacts_by_key.fetch(facet.name)[artifact_key(facet, root, relative_directory, :directory)]
+      end
+
+      # A test that used a file depends on the membership of the file's
+      # directory: a new sibling can shadow it or join a lookup it made.
+      # Loading a file is not use: only the first test in each process loads
+      # it, so a load would tie the directory to whichever test ran first.
+      LOAD_EVENTS = %i[ruby_script ruby_require].freeze
+
+      def claim_file_directories(claim, selected, observation, claims)
+        return if observation.suite? || LOAD_EVENTS.include?(observation.kind)
+        facet = directory_membership_facet(claim.inventory)
+        return unless facet && facet.name != claim.facet
+
+        selected.filter_map do |item|
+          next if %i[set directory].include?(item.identity) || item.relative_path.nil?
+          # Every test already depends on a suite-scoped file, and its claims
+          # depend on which test loaded it first.
+          next if claims.suite_source?(item)
+          directory_artifact(facet, item.root, File.dirname(item.relative_path))
+        end.uniq(&:key).each do |item|
+          claims.claim(item, observation, provider: definition.id.to_sym)
+        end
+      end
+
+      # Listing a directory depends on its membership; a recursive listing
+      # also on every directory below it. A directory with no inventory files
+      # yet depends on its nearest ancestor, which gains it as a member.
+      def claim_directory_listing(observation, claims)
+        return false if observation.suite?
+        locator_key = observation.details["directory"] || observation.details[:directory]
+        return false unless locator_key.is_a?(String)
+        root, directory = locator_key.split(":", 2)
+        recursive = observation.details["recursive"] || observation.details[:recursive]
+        claimed = false
+        definition.facets.each do |facet|
+          next unless facet.scope == :directory
+          inventory = @inventories_by_name.fetch(facet.inventory)
+          next unless inventory.root.to_s == root
+
+          artifacts = @artifacts_by_facet.fetch(facet.name).select { |item| item.identity == :directory }
+          selected = artifacts.select do |item|
+            item.relative_path == directory ||
+              (recursive && (directory == "." || item.relative_path.start_with?("#{directory}/")))
+          end
+          if selected.empty? && !File.directory?(File.expand_path(directory, @resolver.root(inventory.root)))
+            ancestor = directory
+            until selected.any? || ancestor == "."
+              ancestor = File.dirname(ancestor)
+              selected = artifacts.select { |item| item.relative_path == ancestor }
+            end
+          end
+          selected.each { |item| claims.claim(item, observation, provider: definition.id.to_sym) }
+          claimed ||= selected.any?
+        end
+        claimed
       end
 
       def report_facet(facet)
@@ -386,6 +492,10 @@ module Minitest
             report_facet(facet),
             identity
           ].join("\0"))
+        end
+
+        if identity == :directory
+          return "#{definition.id}/#{facet.inventory}/#{facet.name}/#{root}:#{relative_path}#directory"
         end
 
         if facet.granularity == :set
@@ -428,6 +538,7 @@ module Minitest
         selected.each do |item|
           claims.claim(item, observation, provider: definition.id.to_sym)
         end
+        claim_file_directories(claim, selected, observation, claims)
         true
       rescue PathError
         claims.unresolved(observation, :claim_path_missing)

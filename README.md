@@ -114,6 +114,11 @@ command exits 4, and accepted checkpoints remain available. This also rejects
 source drift and missing wrapper receipts. A complete warm-cache run that
 selects zero tests still succeeds. The default is warning-only.
 
+Set `config.portable_cache true` to share one cache between machines with
+different CPU architectures, such as ARM and x86 CI runners. The cache then
+ignores only the platform; the Ruby version, revision, and compile options
+still invalidate it. The default keeps caches per platform.
+
 To inspect why a path selects tests:
 
 ```sh
@@ -199,6 +204,9 @@ belong in providers. A provider declares the files that can matter, observes a
 public runtime signal, and claims matching content for the current test. Every
 declared inventory also has one automatic suite-scoped membership checksum, so
 additions, deletions, and renames conservatively select all discovered tests.
+Ruby sources and test files instead keep a membership checksum per directory:
+a new Ruby file selects the tests that used a file in its directory or listed
+it (see [directory membership](docs/providers.md#directory-membership)).
 
 ```ruby
 Minitest::Testmon.configure do |config|

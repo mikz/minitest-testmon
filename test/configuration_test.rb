@@ -185,6 +185,23 @@ class ConfigurationTest < TestmonTestCase
     end
   end
 
+  def test_membership_can_opt_into_directory_scope_and_only_membership_can
+    with_project do |project|
+      definition = Minitest::Testmon::Configuration.new(cwd: project).provider :documents, version: 1 do
+        inventory :documents, root: :project, include: "documents/**/*.txt"
+        facet :membership, inventory: :documents, digest: :paths, granularity: :set, scope: :directory
+      end
+      assert_equal :directory, definition.facets.find { |facet| facet.digest == :paths }.scope
+
+      assert_raises(Minitest::Testmon::ConfigurationError) do
+        Minitest::Testmon::Configuration.new(cwd: project).provider :content, version: 1 do
+          inventory :documents, root: :project, include: "documents/**/*.txt"
+          facet :content, inventory: :documents, digest: :content, granularity: :file, scope: :directory
+        end
+      end
+    end
+  end
+
   def test_multiple_memberships_for_one_inventory_are_rejected
     with_project do |project|
       configuration = Minitest::Testmon::Configuration.new(cwd: project)
@@ -234,6 +251,23 @@ class ConfigurationTest < TestmonTestCase
           refute_equal baseline, Minitest::Testmon::Configuration.new(cwd: project).signature
         end
       end
+    end
+  end
+
+  def test_portable_cache_drops_only_the_platform_from_the_signature
+    with_project do |project|
+      local = Minitest::Testmon::Engine.signature
+      portable = Minitest::Testmon::Engine.signature(portable: true)
+
+      refute portable.key?(:platform)
+      refute_includes portable.fetch(:description), RUBY_PLATFORM
+      assert_equal local.except(:platform, :description), portable.except(:description)
+
+      configuration = Minitest::Testmon::Configuration.new(cwd: project)
+      baseline = configuration.signature
+      configuration.portable_cache true
+      refute_equal baseline, configuration.signature
+      assert_raises(Minitest::Testmon::ConfigurationError) { configuration.portable_cache "yes" }
     end
   end
 

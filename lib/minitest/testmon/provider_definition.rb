@@ -199,7 +199,13 @@ module Minitest
             "facet #{key} must be content/file, existence/file, paths/set, contents/set, or ruby_source/file"
         end
         scope = scope.to_sym
-        raise ConfigurationError, "facet #{key} scope must be :test or :suite" unless %i[test suite].include?(scope)
+        if scope == :directory
+          unless pair == [ProviderDefinition::MEMBERSHIP_DIGEST, ProviderDefinition::MEMBERSHIP_GRANULARITY]
+            raise ConfigurationError, "facet #{key} scope :directory is only for paths/set membership"
+          end
+        elsif !%i[test suite].include?(scope)
+          raise ConfigurationError, "facet #{key} scope must be :test, :suite, or :directory"
+        end
 
         @facets << FacetDefinition.new(
           name: key,
@@ -324,11 +330,13 @@ module Minitest
       private
 
       # Membership is an input of every declared inventory, not an optional
-      # optimization a provider author has to remember. It is always
+      # optimization a provider author has to remember. By default it is
       # suite-scoped and SnapshotBuilder copies it onto every passing test.
       # A claim declaration alone cannot prove that a provider observes both
-      # successful and unsuccessful lookups, so there is deliberately no
-      # test-scoped membership optimization.
+      # successful and unsuccessful lookups, so :test is still widened to
+      # :suite. An inventory may opt into :directory instead: each directory
+      # gets its own membership input, claimed by tests that used a file in
+      # it or listed it. See docs/providers.md for what that trades away.
       def normalize_membership_facets!
         @inventories.each do |inventory|
           memberships = @facets.select do |facet|
@@ -341,7 +349,7 @@ module Minitest
           end
 
           membership = memberships.first || add_default_membership(inventory)
-          next if membership.scope == :suite
+          next if %i[suite directory].include?(membership.scope)
 
           @facets[@facets.index(membership)] = membership.with(scope: :suite)
         end

@@ -420,13 +420,20 @@ module Minitest
 
       # A test that used a file depends on the membership of the file's
       # directory: a new sibling can shadow it or join a lookup it made.
+      # Loading a file is not use: only the first test in each process loads
+      # it, so a load would tie the directory to whichever test ran first.
+      LOAD_EVENTS = %i[ruby_script ruby_require].freeze
+
       def claim_file_directories(claim, selected, observation, claims)
-        return if observation.suite?
+        return if observation.suite? || LOAD_EVENTS.include?(observation.kind)
         facet = directory_membership_facet(claim.inventory)
         return unless facet && facet.name != claim.facet
 
         selected.filter_map do |item|
           next if %i[set directory].include?(item.identity) || item.relative_path.nil?
+          # Every test already depends on a suite-scoped file, and its claims
+          # depend on which test loaded it first.
+          next if claims.suite_source?(item)
           directory_artifact(facet, item.root, File.dirname(item.relative_path))
         end.uniq(&:key).each do |item|
           claims.claim(item, observation, provider: definition.id.to_sym)

@@ -102,6 +102,10 @@ module Minitest
         @diagnostics << reason.to_s
       end
 
+      def suite_source?(artifact)
+        artifact.suite? || (artifact.whole_file? && @suite_sources.key?(artifact.source_identity))
+      end
+
       def unresolved(observation, reason)
         @observation_overrides[observation.key] = observation.with(reason: reason.to_sym)
       end

@@ -26,7 +26,7 @@ module Minitest
 
             begin
               depth[name] = true
-              DirectoryListings.observe(name, args, options) if DirectoryListings.active?
+              DirectoryListings.observe(name, args, options, caller_locations(1, 1).first) if DirectoryListings.active?
               super(*args, **options, &block)
             ensure
               depth.delete(name)
@@ -50,19 +50,26 @@ module Minitest
           !@observers.empty? && !Thread.current.thread_variable_get(GUARD)
         end
 
-        def observe(name, args, options)
+        # Only project code counts. A library that lists a directory once per
+        # process, such as an autoloader, would attribute the listing to
+        # whichever test happened to run first in each worker.
+        def observe(name, args, options, location)
+          return unless location
+          observers = @observers.select { |observer| observer.direct_read_callsite?(location) }
+          return if observers.empty?
+
           case name
-          when :glob then globbed(args.first, options[:base])
-          when :[] then globbed(args, options[:base])
-          else listed(args.first, recursive: false)
+          when :glob then globbed(args.first, options[:base], observers)
+          when :[] then globbed(args, options[:base], observers)
+          else listed(args.first, recursive: false, observers: observers)
           end
         end
 
-        def globbed(patterns, base)
+        def globbed(patterns, base, observers = @observers)
           Array(patterns).flatten.each do |pattern|
             next unless pattern.respond_to?(:to_path) || pattern.respond_to?(:to_str)
             directory, recursive = glob_directory(File.path(pattern), base)
-            listed(directory, recursive: recursive)
+            listed(directory, recursive: recursive, observers: observers)
           end
         rescue TypeError, ArgumentError, Encoding::CompatibilityError
           nil
@@ -82,14 +89,14 @@ module Minitest
           [directory, remainder.include?(File::SEPARATOR)]
         end
 
-        def listed(path, recursive:)
+        def listed(path, recursive:, observers: @observers)
           return unless path.respond_to?(:to_path) || path.respond_to?(:to_str)
 
           previous_guard = Thread.current.thread_variable_get(GUARD)
           begin
             Thread.current.thread_variable_set(GUARD, true)
             directory = File.expand_path(File.path(path))
-            @observers.each { |observer| observer.record_directory_listing(directory, recursive) }
+            observers.each { |observer| observer.record_directory_listing(directory, recursive) }
           ensure
             Thread.current.thread_variable_set(GUARD, previous_guard)
           end

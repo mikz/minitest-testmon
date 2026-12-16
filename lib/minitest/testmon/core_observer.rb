@@ -45,6 +45,7 @@ module Minitest
         @unattributed_execution = {}
         @ruby_execution = {}
         @native_execution_gate = {}
+        @compiled_execution = {}
         @native_source_locations = {}
         @source_lines = {}
         @constant_reference_plans = {}
@@ -223,6 +224,11 @@ module Minitest
       def observe_script(event)
         iseq = event.instruction_sequence
         path = iseq.absolute_path || iseq.path
+        if (generation = phlex_generation(path))
+          locator = ruby_locator(generation.path)
+          install_target(iseq, locator:) if locator
+          return
+        end
         locator = ruby_locator(path)
         return unless locator
         if @test_only && ExecutionContext.current_test.nil? && @boundary_tracker&.boundary_active?
@@ -293,6 +299,19 @@ module Minitest
         nil
       end
 
+      def observe_compiled_execution(event, locator, generation)
+        path = locator.absolute_path
+        key = [ExecutionContext.current_test, ExecutionContext.evidence_scope, path]
+        return if @compiled_execution[key]
+        record_ruby_execution(path, event, line: generation.lines[event.lineno] || 1, operation: :compiled_execution)
+        # One emitted append can fold several source lines into a literal.
+        # Include every constant reference in the original file once per test.
+        record_constant_reads(locator, constant_reference_plan(path).last.flatten(1).uniq, speculative: true)
+        @compiled_execution[key] = true
+        scopes = (@native_execution_gate[ExecutionContext.current_test] ||= {})
+        (scopes[ExecutionContext.evidence_scope] ||= {})[event.path] = true
+      end
+
       def observe_constant_reads(event, ruby_source: nil)
         test_id = ExecutionContext.current_test
         return unless test_id
@@ -301,8 +320,13 @@ module Minitest
         references = constant_reference_plan(callsite_locator.absolute_path).last[event.lineno.to_i - 1]
         return unless references
 
+        record_constant_reads(callsite_locator, references)
+      end
+
+      def record_constant_reads(callsite_locator, references, speculative: false)
+        test_id = ExecutionContext.current_test
         references.each do |constant_name, parts|
-          location = constant_source_location(parts)
+          location = constant_source_location(parts, speculative:)
           next unless location
           source_locator = ruby_locator(location[0])
           next unless source_locator
@@ -339,12 +363,13 @@ module Minitest
         end
       end
 
-      def constant_source_location(parts)
+      def constant_source_location(parts, speculative:)
         owner = Object
         parts.each_with_index do |part, index|
           break unless owner.is_a?(Module) && owner.const_defined?(part, false)
           location = owner.const_source_location(part, false)
           return location if index == parts.length - 1
+          return location if speculative && owner.autoload?(part, false)
           owner = owner.const_get(part, false)
         end
         nil
@@ -482,6 +507,13 @@ module Minitest
         end.freeze
       end
 
+      # Phlex registers each generation before eval. Keep the mapping with
+      # the trace so a reload cannot change the identity of running code.
+      def phlex_generation(path)
+        return unless defined?(::Phlex) && ::Phlex.respond_to?(:__compiled_source_maps__)
+        ::Phlex.__compiled_source_maps__[path]
+      end
+
       def install_existing_project_targets
         @target_traces = {}
         return unless @ruby_paths
@@ -497,7 +529,7 @@ module Minitest
             location = method.source_location
             path = location&.first
             next unless path
-            locator = locations.fetch(path) { locations[path] = ruby_locator(path) }
+            locator = locations.fetch(path) { locations[path] = ruby_locator(phlex_generation(path)&.path || path) }
             next unless locator
             iseq = RubyVM::InstructionSequence.of(method)
             if iseq
@@ -512,7 +544,7 @@ module Minitest
         ObjectSpace.each_object(Proc) do |block|
           path = block.source_location&.first
           next unless path
-          locator = locations.fetch(path) { locations[path] = ruby_locator(path) }
+          locator = locations.fetch(path) { locations[path] = ruby_locator(phlex_generation(path)&.path || path) }
           next unless locator
           install_target(RubyVM::InstructionSequence.of(block), locator:)
         rescue TypeError
@@ -532,14 +564,19 @@ module Minitest
         # later reloaded or a symlink is retargeted. Live reads still resolve.
         source_path = iseq.path
         absolute_path = iseq.absolute_path
+        generation = phlex_generation(source_path)
         trace = TracePointFactory.build_target(
           source_paths: [source_path, absolute_path].compact.freeze,
-          source: locator&.absolute_path,
-          constant_lines: target_constant_lines(locator),
+          source: generation ? source_path : locator&.absolute_path,
+          constant_lines: generation ? {} : target_constant_lines(locator),
           recorded: @native_execution_gate
         ) do |event|
           source = (event.path == source_path || event.path == absolute_path) ? locator : nil
-          observe(event, ruby_source: source)
+          if generation && source && ExecutionContext.current_test
+            observe_compiled_execution(event, source, generation)
+          else
+            observe(event, ruby_source: source)
+          end
         end
         trace.enable(target: iseq)
         trace_enabled = true

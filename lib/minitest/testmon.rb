@@ -41,6 +41,7 @@ require_relative "testmon/bundles/rails_8_1"
 require_relative "testmon/worker_spool"
 require_relative "testmon/test_boundary_observer"
 require_relative "testmon/store"
+require_relative "testmon/layer"
 require_relative "testmon/runtime"
 require_relative "testmon/cli"
 

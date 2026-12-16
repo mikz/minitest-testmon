@@ -3,8 +3,8 @@
 module Minitest
   module Testmon
     class SnapshotBuilder
-      def call(test_id:, current_inputs:, claimed_input_ids:, test_definition_input:, recorded_at:, run_id:)
-        catalog, claimed = validated_selection(current_inputs, claimed_input_ids, test_definition_input)
+      def call(test_id:, current_inputs:, claimed_input_ids:, test_definition_input:, recorded_at:, run_id:, previous: nil)
+        catalog, claimed = validated_selection(current_inputs, claimed_input_ids, test_definition_input, previous: previous, test_id: test_id)
         inputs = @suite_inputs.dup
         inputs.concat(claimed.map { |id| catalog.fetch(id) })
         inputs << test_definition_input if test_definition_input
@@ -20,9 +20,12 @@ module Minitest
 
       private
 
-      def validated_selection(current_inputs, claimed_input_ids, test_definition_input)
+      def validated_selection(current_inputs, claimed_input_ids, test_definition_input, previous: nil, test_id: nil)
         catalog = index_inputs(current_inputs)
         claimed = Array(claimed_input_ids).map { |value| normalize_id(value) }
+        if previous && previous.test_id == test_id
+          claimed.concat(retained_ids(previous, catalog, test_definition_input))
+        end
         missing = claimed.uniq.reject { |id| catalog.key?(id) }
         unless missing.empty?
           raise ArgumentError, "claimed inputs are absent from the current catalog: #{missing.map(&:to_s).sort.join(", ")}"
@@ -37,6 +40,21 @@ module Minitest
         unknown << test_definition_input if test_definition_input && !test_definition_input.known?
         raise ArgumentError, "cannot publish unknown inputs: #{unknown.map { |input| input.id.to_s }.join(", ")}" unless unknown.empty?
         [catalog, claimed]
+      end
+
+      # A browser may prefetch a route on only some runs. A quiet execution
+      # cannot prove that the same test no longer depends on the route.
+      def retained_ids(previous, catalog, definition)
+        return [] unless definition
+        context = @suite_inputs.find { |input| input.key == "$context" }
+        return [] unless context
+        return [] unless [context, definition].all? do |current|
+          previous.inputs.any? { |old| old.id == current.id && old.fingerprint == current.fingerprint }
+        end
+
+        previous.inputs.filter_map do |old|
+          old.id if !old.suite? && catalog.key?(old.id)
+        end
       end
 
       def index_inputs(inputs)

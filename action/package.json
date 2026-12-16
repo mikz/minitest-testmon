@@ -1,0 +1,17 @@
+{
+  "private": true,
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "dependencies": {
+    "@actions/artifact": "6.3.1",
+    "@actions/core": "3.0.1"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test.mjs"
+  },
+  "overrides": {
+    "glob": "15.0.5"
+  }
+}

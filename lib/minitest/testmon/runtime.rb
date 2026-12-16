@@ -47,7 +47,16 @@ module Minitest
         @discovered = discovered
         @store.acquire_lease!(run_id: @run_id)
         @snapshots = @store.snapshots_for(discovered)
+        # A previous job's suite inputs belong to the tests it observed. Only
+        # this job's shared inputs are required of every discovered test.
         @suite_input_ids = retained_suite_input_ids(@snapshots)
+        if (directory = ENV["MINITEST_TESTMON_LAYERS"]) && !directory.empty?
+          @suite_input_ids |= @snapshot.current_inputs.select(&:suite?).map(&:id)
+          @layers = LayerCache.new(directory, @snapshot)
+          remote = @layers.restore(discovered - @snapshots.keys)
+          @snapshots = remote.merge(@snapshots).freeze
+          warn "Testmon: loaded #{remote.size} shared traces for #{discovered.size} discovered tests."
+        end
         @session = @snapshot.observe(
           tests: {discovered: discovered},
           selected: [],
@@ -89,8 +98,13 @@ module Minitest
             base_revision: @store.revision
           )
         end
-        @session.retain_suite_input_ids!((@selection.selected == discovered && !focused_run?(options)) ? [] : @suite_input_ids)
+        retained = @suite_input_ids
+        if @layers && @selection.selected.any?
+          retained |= retained_suite_input_ids(@snapshots.slice(*@selection.selected))
+        end
+        @session.retain_suite_input_ids!((@selection.selected == discovered && !focused_run?(options)) ? [] : retained)
         @store.start_execution(run_id: @run_id, selection: @selection)
+        @layers&.begin_execution(@selection)
         @checkpoint_revision = @store.revision
         @selected_tests = @selection.selected
         @session.selected!(@selected_tests)
@@ -198,10 +212,15 @@ module Minitest
         @store.checkpoint_progress(@run_id)
       end
 
+      def publish_layer
+        @layers&.finish(@store, @selection, @snapshots)
+      end
+
       def cache_summary
         progress = checkpoint_progress
-        retained = @store.snapshots_for(@discovered).keys - progress.fetch("accepted_ids")
-        warn "Testmon cache: #{progress.fetch("accepted_ids").length} checkpointed, #{retained.length} retained, #{@store.retries_for(@discovered).length} retry."
+        retries = @store.retries_for(@discovered).keys
+        retained = (@snapshots.keys | @store.snapshots_for(@discovered).keys) - progress.fetch("accepted_ids") - retries
+        warn "Testmon cache: #{progress.fetch("accepted_ids").length} checkpointed, #{retained.length} retained, #{retries.length} retry."
       end
 
       def stop_learning(reason)
@@ -229,7 +248,7 @@ module Minitest
           snapshot = builder.call(
             test_id: test_id, current_inputs: @session.current_inputs,
             claimed_input_ids: @session.claimed_input_ids(test_id),
-            test_definition_input: definition, recorded_at: recorded_at, run_id: @run_id
+            test_definition_input: definition, recorded_at: recorded_at, run_id: @run_id, previous: @snapshots[test_id]
           )
           [test_id, snapshot]
         end.to_h
@@ -637,6 +656,7 @@ module Minitest
         report = @session.finalize
         evidence = @runtime.evidence(report, @outcomes)
         published = @store.publish(evidence)
+        @runtime.publish_layer if published.ready?
         @runtime.cache_summary
         @runtime.infrastructure_failure!(published.publication[:reason]) if !published.publication[:published] &&
           published.publication[:reason] != "test_failure"

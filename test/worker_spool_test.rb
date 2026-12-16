@@ -241,7 +241,9 @@ class WorkerSpoolTest < TestmonTestCase
         discovered: [], selected: [], reasons_by_test: {}, base_revision: nil
       )
     end
-    published = Struct.new(:publication).new({published: true, reason: nil})
+    layer_published = false
+    runtime.define_singleton_method(:publish_layer) { layer_published = true }
+    published = Struct.new(:publication, :ready?).new({published: true, reason: nil}, true)
     session = Object.new
     session.define_singleton_method(:finalize) { published }
     store = Object.new
@@ -256,6 +258,7 @@ class WorkerSpoolTest < TestmonTestCase
       reporter.report
     end
     assert_equal "forced cleanup failure", error.message
+    assert layer_published
     assert closed
   end
 

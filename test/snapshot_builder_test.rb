@@ -118,6 +118,27 @@ class SnapshotBuilderTest < TestmonTestCase
     end
   end
 
+  def test_retains_live_test_dependencies_only_for_the_same_context_and_definition
+    context = input("$context", "same", scope: :suite)
+    definition = input("test", "same")
+    preview = input("preview", "old")
+    updated = input("preview", "new")
+    prior = Minitest::Testmon::TestSnapshot.new(test_id: "Example#test", run_id: "before", recorded_at: "then",
+      inputs: [context, definition, preview, input("removed", "gone"), input("other-job", "old", scope: :suite)])
+    options = {test_id: prior.test_id, previous: prior, recorded_at: "now", run_id: "later",
+               claimed_input_ids: [], test_definition_input: definition,
+               current_inputs: [context, definition, updated, input("other-job", "old")]}
+    builder = Minitest::Testmon::SnapshotBuilder.new
+    assert_equal [context, updated, definition], builder.call(**options).inputs
+    assert_equal [context, definition], builder.call(**options, test_id: "Other#test").inputs
+    new_context = input("$context", "different", scope: :suite)
+    assert_equal [new_context, definition], builder.call(**options, current_inputs: [new_context, updated, definition]).inputs
+    changed = input("test", "rewritten")
+    assert_equal [context, changed], builder.call(**options, test_definition_input: changed).inputs
+    unstable = updated.with(fingerprint: Minitest::Testmon::Fingerprint.unknown(:source_race))
+    assert_raises(ArgumentError) { builder.call(**options, current_inputs: [context, definition, unstable]) }
+  end
+
   private
 
   def input(key, digest, scope: :test)

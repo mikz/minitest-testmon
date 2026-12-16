@@ -10,6 +10,8 @@ the accepted per-test snapshots and retries the affected selected tests.
 The gem targets MRI Ruby 4.0 and Minitest 6. Rails 8.1 works out of the
 box, including Rails' native process-parallel test runner.
 
+[Use the GitHub Action](docs/github-actions.md) to share dependency evidence across jobs and builds.
+
 ## Install
 
 Installation compiles a small C extension for TracePoint event filtering. You need

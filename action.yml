@@ -1,0 +1,26 @@
+name: Testmon for Minitest
+description: Share test dependency layers across jobs while running normal Minitest discovery
+inputs:
+  token:
+    description: Repository token with actions read access
+    default: ${{ github.token }}
+  variant:
+    description: Additional compatibility input for externally configured test behavior
+    default: ''
+  publish:
+    description: Publish test evidence at the end of the job
+    default: 'true'
+  trust-merged-pr:
+    description: Accept an exact-tree build from a trusted same-repository merged PR
+    default: 'false'
+  restore:
+    description: Restore previous layers before running tests
+    default: 'true'
+outputs:
+  layers:
+    description: Number of immutable layers restored
+runs:
+  using: node24
+  main: action/dist/index.cjs
+  post: action/dist/index.cjs
+  post-if: always()

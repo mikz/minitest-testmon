@@ -43,6 +43,31 @@ class CheckpointRuntimeTest < TestmonTestCase
     end
   end
 
+  def test_interrupted_layer_blocks_an_older_pass_on_a_fresh_runner
+    with_checkpoint_project do |project|
+      seed = File.join(project, "tmp/seed")
+      victim = File.join(project, "tmp/stopped")
+      reader = File.join(project, "tmp/next")
+      FileUtils.mkdir_p([seed, victim, reader])
+      layers = "MINITEST_TESTMON_LAYERS"
+      cold = run_with_layers(project, seed)
+      assert_equal 30, cold.size
+
+      pid = start_run(project, layers => victim, "PAUSE" => "1", "MINITEST_TESTMON_FULL" => "1")
+      wait_for_checkpoint(project)
+      stop_run(pid)
+      pid = nil
+      [victim, seed].each_with_index do |directory, rank|
+        target = File.join(reader, "in", rank.to_s)
+        FileUtils.mkdir_p(target)
+        FileUtils.cp(Dir[File.join(directory, "out/*.gz")].fetch(0), target)
+      end
+      assert_equal cold, run_with_layers(project, reader)
+    ensure
+      stop_run(pid)
+    end
+  end
+
   def test_late_failure_keeps_passing_tests_and_retries_failure
     with_checkpoint_project do |project|
       _out, stderr, status = Open3.capture3({"FAIL_LAST" => "1"}, *command, chdir: project)
@@ -193,6 +218,14 @@ class CheckpointRuntimeTest < TestmonTestCase
     database.get_first_value("SELECT count(*) FROM test_snapshots")
   ensure
     database&.close
+  end
+
+  def run_with_layers(project, directory)
+    invocation = command.insert(3, "--database", File.join(directory, "cache.sqlite3"))
+    env = {"MINITEST_TESTMON_LAYERS" => directory}
+    _stdout, stderr, status = Open3.capture3(env, *invocation, chdir: project)
+    assert status.success?, stderr
+    JSON.parse(File.read(File.join(directory, "selection.json"))).fetch("selected")
   end
 
   def finish_run(project)

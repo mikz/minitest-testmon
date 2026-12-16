@@ -44,6 +44,12 @@ jobs:
           bundler-cache: true
       - run: bundle exec rake
       - run: bundle exec rake package_native_smoke
+      - name: Verify cache invalidation with Phlex 2.4
+        env:
+          BUNDLE_GEMFILE: ${{ github.workspace }}/gemfiles/phlex_2.gemfile
+        run: |
+          bundle install
+          bundle exec ruby -Ilib test/phlex_compiler_test.rb
 
   acceptance:
     runs-on: ubuntu-latest

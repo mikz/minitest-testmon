@@ -9,6 +9,21 @@ class CLIIntegrationTest < TestmonTestCase
   GEM_ROOT = File.expand_path("..", __dir__)
   EXECUTABLE = File.join(GEM_ROOT, "exe/minitest-testmon")
 
+  def test_changing_a_unicode_regexp_reruns_only_its_caller
+    with_cli_project do |directory, marker|
+      path = File.join(directory, "lib/value.rb")
+      write_file(path, 'module Value; def self.call = "Ž".scan(/\p{L}/).size; end')
+      _out, err, status = invoke(directory, marker, "run")
+      assert status.success?, err
+      assert_equal 2, read_report(directory).dig("tests", "executed").size
+
+      write_file(path, 'module Value; def self.call = "Ž".scan(/\p{Ll}/).size; end')
+      _out, err, status = invoke(directory, marker, "run")
+      refute status.success?, err
+      assert_equal ["ValueTest#test_plugin_is_registered_once"], read_report(directory).dig("tests", "executed")
+    end
+  end
+
   def test_direct_reads_publish_reuse_and_invalidate_content_and_membership
     with_cli_project do |directory, marker|
       test_path = File.join(directory, "test/value_test.rb")

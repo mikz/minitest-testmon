@@ -30,14 +30,7 @@ module Minitest
 
       def call(path)
         locator = @resolver.resolve(path)
-        source = File.binread(locator.absolute_path)
-        root = RubyVM::InstructionSequence.compile(
-          source,
-          locator.key,
-          locator.key,
-          1,
-          coverage_enabled: false
-        )
+        root = RubyVM::InstructionSequence.compile_file(locator.absolute_path, coverage_enabled: false)
         targets = []
         types = serialized_types(root.to_a)
         collect(root, [], targets, types)

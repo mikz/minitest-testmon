@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Let Ruby read the source encoding when checking whether a file can be traced.
+  Editing a UTF-8 regexp such as `/\p{L}/` now reruns the tests that use it.
+
 - Recover a cache lease left by a run on another host, even when a process
   with the same PID is alive here. A cache saved from a cancelled CI container
   no longer fails the next container with `cache_lease_unavailable`. The

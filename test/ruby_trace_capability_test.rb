@@ -91,6 +91,13 @@ class RubyTraceCapabilityTest < TestmonTestCase
     end
   end
 
+  def test_probe_honors_the_source_encoding_comment
+    with_project do |project|
+      path = write_file(File.join(project, "latin1.rb"), "# encoding: ISO-8859-1\n/\xE9/\n".b)
+      assert probe(project, path).target_traceable?
+    end
+  end
+
   def test_probe_failure_is_conservatively_untraceable
     with_project do |project|
       path = write_file(File.join(project, "invalid.rb"), "def broken(\n")

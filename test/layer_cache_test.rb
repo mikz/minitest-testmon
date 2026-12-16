@@ -25,6 +25,19 @@ class LayerCacheTest < TestmonTestCase
     end
   end
 
+  def test_repartition_checks_each_trace_and_requires_current_shared_inputs
+    with_project do |project|
+      prepare(project)
+      write_file(File.join(project, "lib/accessor.rb"), "class Accessor; attr_reader :value; end")
+      left = execute(project, "a", files: ["left"], extra: "accessor")
+      right = execute(project, "b", files: ["right"])
+      assert_empty execute(project, "combined", layers: [%w[a b]])
+      assert_equal right, execute(project, "promoted", layers: [%w[a b]], extra: "accessor")
+      write_file(File.join(project, "lib/accessor.rb"), "class Accessor; attr_reader :another; end")
+      assert_equal left, execute(project, "changed", layers: [%w[a b]])
+    end
+  end
+
   def test_failed_or_skipped_execution_masks_an_older_success
     with_project do |project|
       prepare(project)
@@ -93,7 +106,7 @@ class LayerCacheTest < TestmonTestCase
     Dir[File.join(project, "tmp", name, "out", "*.gz")].fetch(0)
   end
 
-  def execute(project, name, files: %w[left right], layers: [], compact: false, outcome: "", expected: "1", success: true)
+  def execute(project, name, files: %w[left right], layers: [], compact: false, extra: nil, outcome: "", expected: "1", success: true)
     directory = File.join(project, "tmp", name)
     FileUtils.mkdir_p(directory)
     layers.each_with_index do |group, rank|
@@ -105,7 +118,7 @@ class LayerCacheTest < TestmonTestCase
     db = File.join(directory, "cache.sqlite3")
     env = {"MINITEST_TESTMON_LAYERS" => directory, "EXPECTED" => expected, "OUTCOME" => outcome}
     stdout, stderr, status = Open3.capture3(env, RbConfig.ruby, EXECUTABLE, "run", "--database", db, "--",
-      RbConfig.ruby, "-Itest", "-e", files.map { |file| "require '#{file}_test'" }.join(";"), chdir: project)
+      RbConfig.ruby, "-Itest", "-Ilib", *(extra ? ["-r", extra] : []), "-e", files.map { |file| "require '#{file}_test'" }.join(";"), chdir: project)
     assert_equal success, status.success?, "#{name}: #{stdout.byteslice(0, 900)} #{stderr}"
     store = Minitest::Testmon::Store.new(db)
     report = store.report

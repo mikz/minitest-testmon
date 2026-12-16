@@ -4,11 +4,13 @@ require_relative "test_helper"
 require "open3"
 
 class PhlexCompilerTest < TestmonTestCase
-  def test_precompiled_component
-    verify_selection("Phlex::Compiler.precompile(Card)")
+  if Gem.loaded_specs.fetch("phlex").version.segments.first == 3
+    def test_precompiled_component
+      verify_selection("Phlex::Compiler.precompile(Card)")
+    end
   end
 
-  def test_first_render_compilation
+  def test_render_without_precompilation
     verify_selection("")
   end
 
@@ -36,7 +38,12 @@ class PhlexCompilerTest < TestmonTestCase
 
           def check_card
             html = Card.new.call
-            assert Phlex.__compiled_source_maps__.key?(Card.instance_method(:view_template).source_location.first)
+            source = Card.instance_method(:view_template).source_location.first
+            if Gem.loaded_specs.fetch("phlex").version.segments.first == 2
+              assert_equal File.expand_path("card.rb"), source
+            else
+              assert_equal File.expand_path("card.rb"), Phlex.__compiled_source_maps__.fetch(source).path
+            end
             assert_equal "<h1>Hello</h1>", html
           end
         end

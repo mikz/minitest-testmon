@@ -12,3 +12,4 @@
 /ext/**/*.bundle
 /ext/**/*.so
 /ext/**/*.dSYM/
+/action/node_modules/

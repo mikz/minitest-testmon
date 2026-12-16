@@ -1,0 +1,49 @@
+import { createHash } from 'node:crypto'
+
+export function family(files, variant, platform) {
+  const digest = createHash('sha256')
+  for (const [path, content] of files) {
+    digest.update(JSON.stringify([path, createHash('sha256').update(content).digest('hex')]))
+  }
+  return 'testmon-v1-' + digest.update(JSON.stringify([variant, platform])).digest('hex') + '-'
+}
+
+// Only consider earlier attempts in this workflow's branch or the trusted
+// default branch. A failed generation blocks fallback to older green results.
+export function history(runs, current, branch, event, pr) {
+  const candidates = runs.filter(r =>
+    r.workflow_id === current.workflow_id &&
+    r.head_repository?.id === current.repository.id &&
+    r.head_branch === branch && r.event === event &&
+    r.run_number < current.run_number &&
+    (!pr || r.pull_requests?.some(p => p.number === pr))
+  ).sort((a, b) => b.run_number - a.run_number)
+  const generations = []
+  for (const run of candidates) {
+    if (run.conclusion !== 'success') return { generations, blocked: true }
+    generations.push(run)
+    if (generations.length === 6) break
+  }
+  return { generations, blocked: false }
+}
+
+export function mergedProducer(runs, pull, current) {
+  if (!pull?.merged_at || pull.merge_commit_sha !== current.head_sha ||
+      pull.head.repo?.id !== current.repository.id || pull.base.repo?.id !== current.repository.id ||
+      pull.base.ref !== current.head_branch) return
+  const { generations } = history(runs, current, pull.head.ref, 'pull_request', pull.number)
+  const candidate = generations[0]
+  if (candidate?.head_sha === pull.head.sha && candidate.run_attempt === 1) return candidate
+}
+
+export function generation(artifacts, prefix, run, exactTree) {
+  const start = prefix + run.run_attempt + '-'
+  const matches = artifacts.filter(a => a.name.startsWith(start) &&
+    (!exactTree || a.name.startsWith(start + exactTree + '-')))
+  for (const item of matches) {
+    if (item.expired || !/^sha256:[0-9a-f]{64}$/.test(item.digest) ||
+        !Number.isSafeInteger(item.id) || item.size_in_bytes > 32 * 1024 * 1024 ||
+        item.workflow_run?.id !== run.id) throw new Error('incomplete artifact generation')
+  }
+  return matches
+}

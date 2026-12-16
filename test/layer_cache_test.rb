@@ -38,6 +38,33 @@ class LayerCacheTest < TestmonTestCase
     end
   end
 
+  def test_an_intermittent_request_stays_a_dependency_after_a_quiet_run
+    with_project do |project|
+      prepare(project)
+      change(project, "preview", 1)
+      file = File.join(project, "test/left_test.rb")
+      write_file(file, <<~RUBY)
+        require "minitest/autorun"
+        require_relative "../lib/left"
+        require_relative "../lib/preview"
+        class LeftTest < Minitest::Test
+          def test_value
+            assert_equal Integer(ENV.fetch("EXPECTED")), Left.value
+            assert_equal 1, Preview.value if ENV["OUTCOME"] == "prefetch"
+          end
+        end
+      RUBY
+
+      execute(project, "first", outcome: "prefetch")
+      change(project, "left", 2)
+      left = ["LeftTest#test_value"]
+      assert_equal left, execute(project, "quiet", layers: [%w[first]], expected: "2", compact: true)
+      assert_empty execute(project, "unchanged", layers: [%w[quiet]], expected: "2")
+      change(project, "preview", 2)
+      assert_equal left, execute(project, "affected", layers: [%w[quiet]], expected: "2", outcome: "prefetch", success: false)
+    end
+  end
+
   def test_failed_or_skipped_execution_masks_an_older_success
     with_project do |project|
       prepare(project)

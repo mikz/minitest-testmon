@@ -248,7 +248,7 @@ module Minitest
           snapshot = builder.call(
             test_id: test_id, current_inputs: @session.current_inputs,
             claimed_input_ids: @session.claimed_input_ids(test_id),
-            test_definition_input: definition, recorded_at: recorded_at, run_id: @run_id
+            test_definition_input: definition, recorded_at: recorded_at, run_id: @run_id, previous: @snapshots[test_id]
           )
           [test_id, snapshot]
         end.to_h

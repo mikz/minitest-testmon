@@ -16,7 +16,9 @@ export function history(runs, current, branch, event, pr) {
     r.head_repository?.id === current.repository.id &&
     r.head_branch === branch && r.event === event &&
     r.run_number < current.run_number &&
-    (!pr || r.pull_requests?.some(p => p.number === pr))
+    // GitHub can clear the PR association after merge. The artifact still
+    // has to match the PR number and, for promotion, the merged tree.
+    (!pr || r.pull_requests?.length === 0 || r.pull_requests?.some(p => p.number === pr))
   ).sort((a, b) => b.run_number - a.run_number)
   const generations = []
   for (const run of candidates) {
@@ -31,13 +33,27 @@ export function mergedProducer(runs, pull, current) {
   if (!pull?.merged_at || pull.merge_commit_sha !== current.head_sha ||
       pull.head.repo?.id !== current.repository.id || pull.base.repo?.id !== current.repository.id ||
       pull.base.ref !== current.head_branch) return
-  const { generations } = history(runs, current, pull.head.ref, 'pull_request', pull.number)
+  // A pull_request.closed workflow may skip every job after merge.
+  const executed = runs.filter(r => r.conclusion !== 'skipped')
+  const { generations } = history(executed, current, pull.head.ref, 'pull_request', pull.number)
   const candidate = generations[0]
   if (candidate?.head_sha === pull.head.sha && candidate.run_attempt === 1) return candidate
 }
 
-export function generation(artifacts, prefix, run, exactTree) {
-  const start = prefix + run.run_attempt + '-'
+export function sourcePrefix(prefix, attempt, pr) {
+  return prefix + attempt + '-' + (pr ? 'pr-' + pr + '-' : 'push-')
+}
+
+export function shouldCompact(groups, candidates, publishingPR) {
+  // A PR can be merged after any successful run. Carry the complete result
+  // onto the default branch so the next PR can use it without reading siblings.
+  if (publishingPR || candidates.some((c, i) => c.exactTree && groups[i].length)) return true
+  return !groups.slice(0, 3).flat().some(f => f.name.includes('-base-'))
+}
+
+export function generation(artifacts, prefix, run, exactTree, pr) {
+  if (run.event === 'pull_request' && !pr) return []
+  const start = sourcePrefix(prefix, run.run_attempt, pr)
   const matches = artifacts.filter(a => a.name.startsWith(start) &&
     (!exactTree || a.name.startsWith(start + exactTree + '-')))
   for (const item of matches) {

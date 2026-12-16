@@ -29,7 +29,9 @@ the post step. Keep SQLite private to the job.
 
 Testmon looks up only the tests discovered by the current invocation. Each
 trace retains its own suite inputs. Normal dependency checks still run.
-Newer evidence takes precedence. Retries and incompatible concurrent
+A passing run keeps previously observed test inputs that are still present
+under the same test definition and context. This includes conditional work
+such as browser prefetches. Newer evidence takes precedence. Retries and incompatible concurrent
 results force execution. Missing history costs a rerun. Jobs periodically
 publish compacted records for the tests they discovered. Artifacts expire
 after seven days. The reader bounds the number and size of downloads.
@@ -49,6 +51,10 @@ The default branch does not consume PR evidence by default. Only enable
 workflows, runners and their earlier inputs are trusted to select tests on
 the default branch. The action checks the associated merge, successful
 first attempt, same repository, workflow, head and recorded Git tree.
+Grant `pull-requests: read` for the merge lookup. Set this input on the PR
+and push jobs. Each eligible PR writes a complete snapshot of its discovered
+tests. A successful promotion writes those results to the default branch
+even when all its tests were reused. Later PRs can read that baseline.
 The artifact checksum protects transfer integrity. It cannot certify the
 producer. Artifacts contain test names, relative paths and fingerprints.
 Keep full execution for jobs that require complete coverage.

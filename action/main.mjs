@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { family, generation, history, mergedProducer } from './history.mjs'
+import { family, generation, history, mergedProducer, shouldCompact, sourcePrefix } from './history.mjs'
 
 const env = process.env
 const repo = env.GITHUB_REPOSITORY
@@ -31,9 +31,9 @@ async function sources(event, tree) {
     return (await metadata('actions/workflows/' + current.workflow_id + '/runs?' + query)).workflow_runs
   }
   const own = history(await list(branch, current.event), current, branch, current.event, pr)
-  const result = own.generations.map(run => ({ run }))
-  if (own.blocked) return result
+  const result = own.generations.map(run => ({ run, pr }))
   if (branch !== main || pr) {
+    if (own.blocked) return result
     const base = history(await list(main, 'push'), current, main, 'push')
     result.push(...base.generations.map(run => ({ run })))
   } else if (core.getBooleanInput('trust-merged-pr') && current.event === 'push') {
@@ -41,7 +41,7 @@ async function sources(event, tree) {
     const pull = pulls.find(p => p.merge_commit_sha === current.head_sha && p.head.repo?.id === current.repository.id)
     if (pull) {
       const run = mergedProducer(await list(pull.head.ref, 'pull_request'), pull, current)
-      if (run) result.unshift({ run, exactTree: tree })
+      if (run) result.unshift({ run, exactTree: tree, pr: pull.number })
     }
   }
   return result
@@ -49,10 +49,10 @@ async function sources(event, tree) {
 
 async function restore(directory, prefix, tree, event) {
   const candidates = await sources(event, tree)
-  const groups = await Promise.all(candidates.map(async ({ run, exactTree }) => {
+  const groups = await Promise.all(candidates.map(async ({ run, exactTree, pr }) => {
     const data = await metadata('actions/runs/' + run.id + '/artifacts?per_page=100')
     if (data.total_count > data.artifacts.length) throw new Error('artifact list truncated')
-    return generation(data.artifacts, prefix, run, exactTree)
+    return generation(data.artifacts, prefix, run, exactTree, pr)
   }))
   const files = groups.flat()
   if (files.length > 64 || files.reduce((n, file) => n + file.size_in_bytes, 0) > 128 * 1024 * 1024)
@@ -80,7 +80,8 @@ async function restore(directory, prefix, tree, event) {
   }
   await Promise.all(Array.from({ length: 4 }, download))
   renameSync(staging, join(directory, 'in'))
-  return { count: files.length, compact: !groups.slice(0, 3).flat().some(f => f.name.includes('-base-')) }
+  const publishingPR = event.pull_request && core.getBooleanInput('trust-merged-pr')
+  return { count: files.length, compact: shouldCompact(groups, candidates, publishingPR) }
 }
 
 async function start() {
@@ -116,7 +117,7 @@ async function start() {
   core.info('Testmon: restored ' + count + ' layers')
   if (core.getBooleanInput('publish')) {
     core.saveState('directory', directory)
-    core.saveState('prefix', prefix + env.GITHUB_RUN_ATTEMPT + '-' + tree + (compact ? '-base-' : '-delta-'))
+    core.saveState('prefix', sourcePrefix(prefix, env.GITHUB_RUN_ATTEMPT, event.pull_request ? event.number : null) + tree + (compact ? '-base-' : '-delta-'))
   }
 }
 

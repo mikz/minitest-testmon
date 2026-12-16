@@ -56,6 +56,7 @@ class RuntimeTest < TestmonTestCase
     runtime.instance_variable_set(:@snapshot, snapshot)
     runtime.instance_variable_set(:@session, session)
     runtime.instance_variable_set(:@run_id, "run")
+    runtime.instance_variable_set(:@snapshots, {})
     runtime.instance_variable_set(:@snapshot_builder, builder)
     outcomes = {"Example#test" => :passed}
     first = runtime.build_snapshots(outcomes)
@@ -146,7 +147,7 @@ class RuntimeTest < TestmonTestCase
       store = Minitest::Testmon::Store.new(File.join(project, "state.sqlite3"))
       selection = Minitest::Testmon::Selection.new(discovered: [id], selected: [id], reasons_by_test: {id => ["no_trace"]}, base_revision: nil)
       runtime = Minitest::Testmon::Runtime.allocate
-      {store: store, session: session, snapshot: provider_snapshot, snapshot_builder: builder,
+      {store: store, session: session, snapshot: provider_snapshot, snapshot_builder: builder, snapshots: {},
        run_id: "accepted", selection: selection}.each { |key, value| runtime.instance_variable_set(:"@#{key}", value) }
       store.acquire_lease!(run_id: "accepted")
       store.start_execution(run_id: "accepted", selection: selection)

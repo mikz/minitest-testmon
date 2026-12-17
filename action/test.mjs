@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { family, history, generation, mergedProducer, shouldCompact, sourcePrefix } from './history.mjs'
+import { family, history, generation, readyHistory, mergedProducer, shouldCompact, sourcePrefix } from './history.mjs'
 
 const repository = { id: 12 }
 const current = { repository, workflow_id: 3, run_number: 8, head_sha: 'abc', head_branch: 'main' }
@@ -69,4 +69,25 @@ test('promoted layers survive the merge and subsequent PRs', () => {
   assert.equal(shouldCompact([base], [{ run, exactTree: 'abc' }], false), true)
   assert.equal(shouldCompact([[], base], [{ run, exactTree: 'abc' }, { run }], false), false)
   assert.equal(shouldCompact([[], [], [], base], [], false), true)
+})
+
+test('ready PR can reuse history only when every declared test matrix was skipped', async () => {
+  const draft = { ...run, run_number: 7, id: 8, head_sha: current.head_sha, conclusion: 'cancelled' }
+  const jobs = [{ name: 'lint', conclusion: 'cancelled' },
+    { name: 'test (matrix)', conclusion: 'skipped' }, { name: 'browser (matrix)', conclusion: 'skipped' }]
+  const check = (rows, previous = draft, total_count = rows.length, prefixes = ['test (', 'browser (']) =>
+    readyHistory([run, previous], current, 'topic', 42, prefixes, async id => {
+      assert.equal(id, draft.id)
+      return { jobs: rows, total_count }
+    })
+  assert.deepEqual(await check(jobs), { generations: [run], blocked: false })
+  assert.equal((await check(jobs, draft, jobs.length, [])).blocked, true)
+  assert.equal((await check(jobs.slice(1), draft, 3)).blocked, true)
+  assert.equal((await check(jobs.slice(0, 2))).blocked, true)
+  for (const conclusion of ['cancelled', 'failure', 'success', null]) {
+    assert.equal((await check([...jobs, { name: 'test (extra)', conclusion }])).blocked, true)
+  }
+  for (const change of [{ run_attempt: 2 }, { head_sha: 'other' }, { pull_requests: [] }, { conclusion: 'failure' }]) {
+    assert.equal((await check(jobs, { ...draft, ...change })).blocked, true)
+  }
 })

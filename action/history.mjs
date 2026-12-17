@@ -10,8 +10,8 @@ export function family(files, variant, platform) {
 
 // Only consider earlier attempts in this workflow's branch or the trusted
 // default branch. A failed generation blocks fallback to older green results.
-export function history(runs, current, branch, event, pr) {
-  const candidates = runs.filter(r =>
+function candidatesFor(runs, current, branch, event, pr) {
+  return runs.filter(r =>
     r.workflow_id === current.workflow_id &&
     r.head_repository?.id === current.repository.id &&
     r.head_branch === branch && r.event === event &&
@@ -20,6 +20,10 @@ export function history(runs, current, branch, event, pr) {
     // has to match the PR number and, for promotion, the merged tree.
     (!pr || r.pull_requests?.length === 0 || r.pull_requests?.some(p => p.number === pr))
   ).sort((a, b) => b.run_number - a.run_number)
+}
+
+export function history(runs, current, branch, event, pr) {
+  const candidates = candidatesFor(runs, current, branch, event, pr)
   const generations = []
   for (const run of candidates) {
     if (run.conclusion !== 'success') return { generations, blocked: true }
@@ -27,6 +31,24 @@ export function history(runs, current, branch, event, pr) {
     if (generations.length === 6) break
   }
   return { generations, blocked: false }
+}
+
+export async function readyHistory(runs, current, branch, pr, prefixes, loadJobs) {
+  const ordinary = history(runs, current, branch, 'pull_request', pr)
+  if (!prefixes.length || !ordinary.blocked) return ordinary
+
+  // Only inspect the run immediately before this commit became ready.
+  const [draft] = candidatesFor(runs, current, branch, 'pull_request', pr)
+  if (draft?.conclusion !== 'cancelled' || draft.run_attempt !== 1 ||
+      draft.head_sha !== current.head_sha || !draft.pull_requests?.some(p => p.number === pr)) return ordinary
+
+  const { jobs, total_count } = await loadJobs(draft.id)
+  if (jobs.length !== total_count) return ordinary
+  for (const prefix of prefixes) {
+    const matches = jobs.filter(job => job.name.startsWith(prefix))
+    if (!matches.length || matches.some(job => job.conclusion !== 'skipped')) return ordinary
+  }
+  return history(runs.filter(r => r !== draft), current, branch, 'pull_request', pr)
 }
 
 export function mergedProducer(runs, pull, current) {

@@ -13,6 +13,9 @@ inputs:
   trust-merged-pr:
     description: Accept an exact-tree build from a trusted same-repository merged PR
     default: 'false'
+  test-job-prefixes:
+    description: Display name prefixes for every test job, one per line, to recognize skipped draft test matrices
+    default: ''
   restore:
     description: Restore previous layers before running tests
     default: 'true'

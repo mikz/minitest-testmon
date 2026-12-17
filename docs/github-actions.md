@@ -58,3 +58,20 @@ even when all its tests were reused. Later PRs can read that baseline.
 The artifact checksum protects transfer integrity. It cannot certify the
 producer. Artifacts contain test names, relative paths and fingerprints.
 Keep full execution for jobs that require complete coverage.
+
+### Cancelled draft checks
+
+If marking a draft ready cancels its lint run, list every test job by its
+GitHub display name prefix. Include each test matrix. For example, jobs named
+`test (units)` and `browser (mobile)` can use these inputs under `with`:
+
+```yaml
+test-job-prefixes: |
+  test (
+  browser (
+```
+
+On `ready_for_review`, the action can look past a cancelled first attempt
+for the same PR and commit when every listed group exists and all matching
+jobs were skipped. Keep the list complete as jobs change. A missing group,
+incomplete job list or interrupted test job keeps the usual cold run.

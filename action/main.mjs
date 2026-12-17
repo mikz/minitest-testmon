@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { family, generation, history, mergedProducer, shouldCompact, sourcePrefix } from './history.mjs'
+import { family, generation, history, readyHistory, mergedProducer, shouldCompact, sourcePrefix } from './history.mjs'
 
 const env = process.env
 const repo = env.GITHUB_REPOSITORY
@@ -30,7 +30,11 @@ async function sources(event, tree) {
     const query = new URLSearchParams({ branch: name, event: trigger, per_page: '20' })
     return (await metadata('actions/workflows/' + current.workflow_id + '/runs?' + query)).workflow_runs
   }
-  const own = history(await list(branch, current.event), current, branch, current.event, pr)
+  const runs = await list(branch, current.event)
+  const own = pr && event.action === 'ready_for_review'
+    ? await readyHistory(runs, current, branch, pr, core.getMultilineInput('test-job-prefixes'),
+      id => metadata('actions/runs/' + id + '/attempts/1/jobs?per_page=100'))
+    : history(runs, current, branch, current.event, pr)
   const result = own.generations.map(run => ({ run, pr }))
   if (branch !== main || pr) {
     if (own.blocked) return result

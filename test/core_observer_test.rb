@@ -262,10 +262,8 @@ class CoreObserverTest < TestmonTestCase
         observe_files: false,
         boundary_tracker: Struct.new(:boundary_active?).new(false)
       ).start
-      target = RubyVM::InstructionSequence.of(TestmonPreloadedTarget.method(:call))
-
-      assert observer.instance_variable_get(:@target_traces).key?(target),
-        "target trace did not retain its instruction sequence"
+      targets = observer.instance_variable_get(:@target_traces).keys
+      assert targets.any? { |target| target.path == script && target.first_lineno == 2 }
 
       Minitest::Testmon::ExecutionContext.with_test("TargetTest#test_call") do
         TestmonPreloadedTarget.call
@@ -276,7 +274,7 @@ class CoreObserverTest < TestmonTestCase
         item.kind == :coverage_lines && item.path == File.realpath(script)
       end
       refute_nil observation
-      assert_equal File.realpath(script), observation.path
+      assert_equal "TargetTest#test_call", observation.test_id
     ensure
       Object.send(:remove_const, :TestmonPreloadedTarget) if Object.const_defined?(:TestmonPreloadedTarget, false)
     end

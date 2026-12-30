@@ -9,7 +9,7 @@ class ActionCableContextIsolationTest < TestmonTestCase
     with_project do |project|
       output, status = Open3.capture2e(
         {"MINITEST_TESTMON" => "1", "MINITEST_TESTMON_DB" => File.join(project, "cache.sqlite3")},
-        RbConfig.ruby, "-Ilib:test", "-rminitest/testmon_plugin",
+        RbConfig.ruby, "-Ilib:test", "-rbundler/setup", "-rminitest/testmon_plugin",
         File.join(__dir__, "support/action_cable_context_cases.rb")
       )
       assert status.success?, output

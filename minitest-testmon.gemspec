@@ -12,7 +12,7 @@ Gem::Specification.new do |spec|
   spec.description = "Records per-test runtime dependencies and selects only affected Minitest tests, with built-in Rails support."
   spec.homepage = "https://github.com/mikz/minitest-testmon"
   spec.license = "MIT"
-  spec.required_ruby_version = Gem::Requirement.new(">= 4.0", "< 4.1")
+  spec.required_ruby_version = Gem::Requirement.new(">= 4.0")
 
   spec.metadata["allowed_push_host"] = "https://rubygems.org"
   spec.metadata["homepage_uri"] = spec.homepage

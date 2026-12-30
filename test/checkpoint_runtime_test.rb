@@ -135,7 +135,7 @@ class CheckpointRuntimeTest < TestmonTestCase
   end
 
   def test_strict_publication_finishes_every_test_and_preserves_checkpoints
-    [command, [RbConfig.ruby, "-I#{File.expand_path("../lib", __dir__)}", "-rminitest/testmon_plugin", "-Itest", "test/example_test.rb", "--testmon"]].each do |invocation|
+    [command, [RbConfig.ruby, "-I#{File.expand_path("../lib", __dir__)}", "-rbundler/setup", "-rminitest/testmon_plugin", "-Itest", "test/example_test.rb", "--testmon"]].each do |invocation|
       with_checkpoint_project do |project|
         write_file(File.join(project, ".minitest-testmon.rb"), "Minitest::Testmon.configure { |config| config.require_complete_cache true }\n")
         File.open(File.join(project, "test/example_test.rb"), "a") do |file|

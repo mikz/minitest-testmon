@@ -154,7 +154,7 @@ class ConcurrentAttributionTest < TestmonTestCase
       RUBY
       env = {"MINITEST_TESTMON" => "1", "MINITEST_TESTMON_DB" => File.join(project, ".minitest-testmon.sqlite3"), "MINITEST_TESTMON_PROJECT_ROOT" => project}
       2.times do |iteration|
-        out, err, status = Open3.capture3(env, RbConfig.ruby, "-I#{File.expand_path("../lib", __dir__)}", "-rminitest/testmon_plugin", script, chdir: project)
+        out, err, status = Open3.capture3(env, RbConfig.ruby, "-I#{File.expand_path("../lib", __dir__)}", "-rbundler/setup", "-rminitest/testmon_plugin", script, chdir: project)
         assert status.success?, "#{out}\n#{err}"
         store = Minitest::Testmon::Store.new(env.fetch("MINITEST_TESTMON_DB"))
         report = store.report

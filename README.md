@@ -7,7 +7,7 @@ the tests affected by a change. It is conservative: uncertain startup evidence
 selects every currently discovered test. Incompleteness found later preserves
 the accepted per-test snapshots and retries the affected selected tests.
 
-The gem targets MRI Ruby 4.0 and Minitest 6. Rails 8.1 works out of the
+The gem targets MRI Ruby 4.0 or later and Minitest 6. Rails 8.1 works out of the
 box, including Rails' native process-parallel test runner.
 
 [Use the GitHub Action](docs/github-actions.md) to share dependency evidence across jobs and builds.
